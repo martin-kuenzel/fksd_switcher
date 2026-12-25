@@ -1,0 +1,47 @@
+#container {
+  background: #ddd;
+  padding: 1rem;
+}
+
+#container .body {
+  display: flex;
+  flex-direction: column;
+}
+
+#container .body .cell { max-width: 100%; }
+
+#container .body .button {
+  box-sizing: content-box;
+  width: 150px;
+  margin: 1rem;
+  padding: .75rem;
+  border: outset;
+  background: #000;
+  color: lightgoldenrodyellow;
+  font: inherit;
+  font-weight: bold;
+  text-align: center;
+}
+
+#container .body .button:hover:enabled {
+  background: forestgreen;
+  color: beige;
+}
+
+#container .body .button:disabled { opacity: .5; }
+
+#dialog {
+  margin: 1.5rem;
+  min-height: 84px;
+  text-align: center;
+}
+
+#dialog div {
+  padding: 2rem .75rem;
+  border: solid thin forestgreen;
+  overflow-wrap: anywhere;
+}
+
+#dialog div.error { border-color: firebrick; }
+
+#dialog div.hide { display: none; }
