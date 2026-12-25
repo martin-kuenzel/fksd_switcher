@@ -71,7 +71,7 @@ Skripte (der Webserver reicht seine Umgebung an sie weiter):
 | `BREMATIC_HOST` | `192.168.1.6` | Adresse des Gateways |
 | `BREMATIC_PORT` | `49880` | UDP-Port des Gateways |
 | `BREMATIC_STATE_FILE` | `brematic.cfg` im Verzeichnis des Skripts | zuletzt gesendete Zustände, Zeilen der Form `25A:1` |
-| `BREMATIC_DELAY` | `1` | Pause in Sekunden nach dem Senden, damit das Gateway nachkommt |
+| `BREMATIC_DELAY` | `1` | Pause in Sekunden nach dem Senden, damit das Gateway nachkommt; über den Webserver deutlich unter 10 bleiben (Zeitlimit je Steckdose) |
 
 Webserver:
 
@@ -155,7 +155,8 @@ Die Tests senden nur an `127.0.0.1`, ein Gateway wird nicht benötigt.
 ## Erweitern
 
 `node_microsrv/app.js` exportiert `createApp({ switchSocket })`. Für ein anderes Gateway oder Protokoll
-genügt eine eigene Funktion `switchSocket`; API, Prüfungen und Oberfläche bleiben unverändert.
+genügt eine eigene Funktion `switchSocket(socket, state)` (z. B. `"25A"`, `0` oder `1`); API, Prüfungen und
+Oberfläche bleiben unverändert. Ein abgelehntes Promise bedeutet „fehlgeschlagen“.
 `index.js` startet den Server und ist die Stelle, an der sie übergeben wird.
 
 ## Lizenz
