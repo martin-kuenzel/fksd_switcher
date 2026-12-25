@@ -1,39 +1,47 @@
 #!/bin/bash
-# Symbolische Bezeichnung zum Schalten verwenden
-# example: ./readableInput.sh 1A
-# example: ./readableInput.sh 24C 1
+# Funksteckdosen über ihre symbolische Bezeichnung schalten
+#
+# Einzeln: ./readableInput.sh 24C 1     (ohne 0|1 wird umgeschaltet)
+# Liste:   ./readableInput.sh < datei   (Zeilen "24C 1"; Leer- und #-Zeilen werden übersprungen)
+#
+# Rückgabewert: 0 ok, 1 Schalten fehlgeschlagen (Liste: mindestens eine Zeile), 2 ungültige Eingabe
+# Umgebungsvariablen: siehe bash_brematic.sh
 
-IFS=$'\n'; 
+LC_ALL=C # Zeichenbereiche wie [A-E] unabhängig von der Spracheinstellung
 
-if read -t 0
-then  
-	for line in $( cat /dev/stdin|grep -vE '^#' ); do 
-		dips=`echo $line|cut -d\  -f1`;
-		state=`echo $line|cut -d\  -f2`; 
-		./readableInput.sh $dips $state; 
-	done
+SCRIPT_DIR=$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")
+
+# <Steckdose> [0|1]
+switch_socket() {
+    local socket=${1^^} labels=12345ABCDE bits="" i
+    if (($# > 2)); then
+        echo "Fehler: zu viele Angaben: '$*' (erwartet: STECKDOSE [0|1])" >&2
+        return 2
+    fi
+    if [[ ! $socket =~ ^[1-5]{0,5}[A-E]$ ]]; then
+        echo "Fehler: ungültige Steckdose '$1' (erwartet z.B. 24C)" >&2
+        return 2
+    fi
+    for ((i = 0; i < ${#labels}; i++)); do
+        if [[ $socket == *"${labels:i:1}"* ]]; then bits+="1"; else bits+="0"; fi
+    done
+    "$SCRIPT_DIR/bash_brematic.sh" "$bits" "${@:2}" < /dev/null
+}
+
+if (($# > 0)); then
+    switch_socket "$@"
+    exit
 fi
 
-[ "$2" != "" ] && STATE=$2;
+if [[ -t 0 ]]; then
+    echo "Aufruf: ${0##*/} STECKDOSE [0|1]   oder   ${0##*/} < datei" >&2
+    exit 2
+fi
 
-ARG="15B"; 
-[ "$1" != "" ] && ARG=$1;
-
-CHAR=( A B C D E );
-BITS=( 0 0 0 0 0 );
-
-for i in $(printf $ARG|sed 's|\s*|\n|g'); do { 
-	[ "$( printf $i|sed 's/[0-9]//g' )" != "" ] && { 
-		for c in {0..4}; do 
-			{ 
-				[ "${CHAR[$c]}" == "$i" ] && CBITS[$c]=1; 
-			} || CBITS[$c]=0; 
-		done; 
-	} || BITS[$[ $i-1 ]]=1; 
-}; done; 
-
-BITS=$(echo ${BITS[@]}|sed 's|[[:space:]]||g');
-CBITS=$(echo ${CBITS[@]}|sed 's|[[:space:]]||g');
-
-./bash_brematic.sh $BITS$CBITS $STATE;
-exit 0;
+result=0
+# \r als Trenner: Dateien mit Windows-Zeilenenden funktionieren ebenfalls
+while IFS=$' \t\r' read -r -a fields || ((${#fields[@]})); do
+    [[ ${#fields[@]} -eq 0 || ${fields[0]} == \#* ]] && continue
+    switch_socket "${fields[@]}" || result=1
+done
+exit "$result"
