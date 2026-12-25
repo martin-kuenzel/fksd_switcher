@@ -1,137 +1,127 @@
 #!/bin/bash
-# Brematic GWY433 zum schalten für Funksteckdosen mittels DIP Codierung -> Brennstuhl / Elro / etc" 
+# Brematic GWY433: Funksteckdosen über DIP-Codierung schalten (Brennstuhl / Elro / etc.)
+#
+# Aufruf: ./bash_brematic.sh [10 Bits] [0|1]
+#   Bits:  5 Master-DIPs (1-5) + 5 Slave-DIPs (A-E), Vorgabe 0100110000 (= 25A)
+#   0|1:   aus|an, ohne Angabe wird umgeschaltet
+#
+# Umgebungsvariablen:
+#   BREMATIC_HOST        Adresse des Gateways       (192.168.1.6)
+#   BREMATIC_PORT        UDP-Port des Gateways      (49880)
+#   BREMATIC_STATE_FILE  Statusdatei                (brematic.cfg neben dem Skript)
+#   BREMATIC_DELAY       Pause in Sekunden nach dem Senden (1)
+#
+# Rückgabewert: 0 ok, 1 Senden/Statusdatei fehlgeschlagen, 2 ungültige Eingabe
+#
+# Alle Kombinationen abschalten:
+#   for m in {0..1}{0..1}{0..1}{0..1}{0..1}; do for s in 10000 01000 00100 00010 00001; do ./bash_brematic.sh $m$s 0; done; done
 
-## example cmdline execution 
-# ./bash_brematic.sh byte_combination (8bits) : default 0100101000 (for 2.5.A)
+LC_ALL=C # Zeichenbereiche wie [A-E] unabhängig von der Spracheinstellung
 
-## alles kombinationen abschalten 
-# ( STATE=0; for i in {0..1}{0..1}{0..1}{0..1}{0..1};do for j in {10000,01000,00100,00010,00001}; do ./bash_brematic.sh $i$j $STATE; done; done; )
-## alles kombinationen anschalten 
-# ( STATE=1; for i in {0..1}{0..1}{0..1}{0..1}{0..1};do for j in {10000,01000,00100,00010,00001}; do ./bash_brematic.sh $i$j $STATE; done; done; )
+SCRIPT_DIR=$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")
+HOST=${BREMATIC_HOST:-192.168.1.6}
+PORT=${BREMATIC_PORT:-49880}
+STATE_FILE=${BREMATIC_STATE_FILE:-$SCRIPT_DIR/brematic.cfg}
+DELAY=${BREMATIC_DELAY:-1}
 
-#substitut für php strlen
-strlen(){
-    len=0;
-    for i in "$@"; do len=$[ $len + $(echo -n $i | wc -m) ]; done
-    echo -n $len;
-}
-#substitut für php substr
-substr(){
-    echo -n "$1" | sed "s|^.\{$2\}\(.\{$3\}\).*$|\1|"
-}
+# --- Protokoll -------------------------------------------------------------
+# Nachricht: TXP:sA,sG,sRepeat,sPause,sTune,sBaud,<Startimpuls>,<10 DIP-Bits><AN|AUS>,<Version>,1,sSpeed;
+# Nutzdaten sind Impulslängen: 1 = kurz, 3 = lang.
+sA=0
+sG=0
+sRepeat=10   # Wiederholungen
+sPause=5600  # Pause zwischen den Wiederholungen
+sTune=350    # Länge eines kurzen Impulses
+sBaud=25
+sSpeed=16
+txVersion=1
+HEAD="TXP:$sA,$sG,$sRepeat,$sPause,$sTune,$sBaud,1,"
+TAIL=",$txVersion,1,$sSpeed;"
+SEQ_0="3,3,1,1," # DIP aus
+SEQ_1="3,1,3,1," # DIP an
+AN="3,1,3,1,3,3"
+AUS="3,3,1,1,3,1"
 
-server_ip='192.168.1.6'; # Ip Des Gateway 
-server_port=49880; #Port des Gateway 
-
-master="01001"; #Master-DIPs des Gateway (Binary 0-1)
-slave="10000"; #Slave-DIPs des Gateway (Char A-E)
-status=21889; #Variable 
-
-bitset=$master$slave;
-[ "$1" != "" ] && bitset=$1;
-master=$( echo -n $bitset | sed 's|^\([01]\{5\}\)\([01]\{5\}\)|\1|' )
-slave=$( echo -n $bitset | sed 's|^\([01]\{5\}\)\([01]\{5\}\)|\2|' )
-
-#Aufbau der Message 
-sA=0; 
-sG=0; 
-sRepeat=10; 
-sPause=5600; 
-sTune=350; 
-sBaud=25; 
-sSpeed=16; 
-uSleep=800000; 
-txversionaus=1; 
-txversionan=3; 
-HEAD="TXP:$sA,$sG,$sRepeat,$sPause,$sTune,$sBaud,"; 
-TAILAN=",$txversionaus,1,$sSpeed;";   
-TAILAUS=",$txversionaus,1,$sSpeed;"; 
-AN="1,3,1,3,3"; 
-AUS="3,1,1,3,1";
-
-bitLow=1; 
-bitHgh=3; 
-seqLow="$bitHgh,$bitHgh,$bitLow,$bitLow,"; 
-seqHgh="$bitHgh,$bitLow,$bitHgh,$bitLow,"; 
-# bits=$master; 
-# msg=""; 
-DESCSTR="";
-
-getSeq(){
-    ( { [ $1 -eq 0 ] && printf $seqLow; } || printf $seqHgh; );
+die() { # <Rückgabewert> <Meldung>
+    echo "Fehler: $2" >&2
+    exit "$1"
 }
 
-aNums=( A B C D E );
-# echo setting numerical bits [1-5]
-# echo setting alphanumerical bits [A-E]
-for((i=0;i<$(strlen $master);i++)); do
-    bit=$(substr "$master" "$i" "1")
-    char=$(substr "$slave" "$i" "1")
+# Nachricht für <Bits> <0|1>
+build_message() {
+    local bits=$1 seq="" cmd=$AUS i
+    for ((i = 0; i < ${#bits}; i++)); do
+        if [[ ${bits:i:1} == 1 ]]; then seq+=$SEQ_1; else seq+=$SEQ_0; fi
+    done
+    [[ $2 == 1 ]] && cmd=$AN
+    printf '%s' "$HEAD$seq$cmd$TAIL"
+}
 
-    msgB=$msgB$(getSeq $bit); # ermittle up/down des bit an position $i in $master
-    [ $bit -eq 1 ] && DESCSTR=$DESCSTR$[ $i + 1 ]; # ermittle up/down des bit an position $i in $slave
+# Lesbarer Name für <Bits>, z.B. 0100110000 -> 25A
+socket_name() {
+    local bits=$1 labels=12345ABCDE name="" i
+    for ((i = 0; i < ${#bits}; i++)); do
+        [[ ${bits:i:1} == 1 ]] && name+=${labels:i:1}
+    done
+    printf '%s' "$name"
+}
 
-    msgC=$msgC$(getSeq $char);
-    [ $char -eq 1 ] && cDESCSTR=$cDESCSTR${aNums[$i]}
-done
+# --- Statusdatei (Zeilen "25A:1") ------------------------------------------
+read_state() { # <Name>
+    local key value state=0
+    while IFS=: read -r key value || [[ -n $key ]]; do
+        [[ $key == "$1" && $value == 1 ]] && state=1
+    done < "$STATE_FILE"
+    printf '%s' "$state"
+}
 
-DESCSTR=$DESCSTR$cDESCSTR
-msg=$msgB$msgC
+write_state() { # <Name> <0|1>
+    local line content="" found=0
+    while IFS= read -r line || [[ -n $line ]]; do
+        if [[ ${line%%:*} == "$1" ]]; then
+            ((found)) && continue
+            line="$1:$2"
+            found=1
+        fi
+        content+=$line$'\n'
+    done < "$STATE_FILE" || return 1
+    ((found)) || content+="$1:$2"$'\n'
+    printf '%s' "$content" > "$STATE_FILE"
+}
 
-#Ausführung mit Variablenänderung 
-messageAUS="$HEAD$bitLow,$msgB$msgC$bitHgh,$AUS$TAILAUS"; 
-messageSAUS=$( strlen "$HEAD$bitLow,$msgB$msgC$bitHgh,$AUS$TAILAUS" ); 
-messageAN="$HEAD$bitLow,$msgB$msgC$bitHgh,$AN$TAILAN"; 
-messageSAN=$( strlen "$HEAD$bitLow,$msgB$msgC$bitHgh,$AN$TAILAN" );
+# --- Eingaben prüfen -------------------------------------------------------
+(($# <= 2)) || die 2 "zu viele Argumente (Aufruf: ${0##*/} [10 Bits] [0|1])"
+BITS=${1-0100110000}
+[[ $BITS =~ ^[01]{10}$ ]] || die 2 "ungültige Bitfolge '$BITS' (erwartet: 10 Stellen 0/1)"
+if (($# == 2)); then
+    [[ $2 =~ ^[01]$ ]] || die 2 "ungültiger Zustand '$2' (erwartet: 0 oder 1)"
+fi
+[[ $HOST =~ ^[A-Za-z0-9._:-]+$ ]] || die 2 "ungültiger BREMATIC_HOST '$HOST'"
+if [[ ! $PORT =~ ^[0-9]{1,5}$ ]] || ((10#$PORT < 1 || 10#$PORT > 65535)); then
+    die 2 "ungültiger BREMATIC_PORT '$PORT'"
+fi
+[[ $DELAY =~ ^[0-9]+(\.[0-9]+)?$ ]] || die 2 "ungültiger BREMATIC_DELAY '$DELAY'"
 
-# echo $messageAN
-# echo $messageAUS
+# --- Schalten --------------------------------------------------------------
+# Die Sperre auf der Statusdatei gilt bis zum Skriptende, also auch während
+# Senden und Pause: Befehle erreichen das Gateway dadurch nacheinander.
+{ exec {lock}<> "$STATE_FILE"; } 2> /dev/null || die 1 "Statusdatei '$STATE_FILE' nicht beschreibbar"
+flock "$lock" || die 1 "Statusdatei '$STATE_FILE' nicht sperrbar"
 
-#Legende 
-# 0 = 3,3,1,1
-# 1 = 3,1,3,1
-# An = 1,3,1,3,3 
-# Aus = 3,1,1,3,1
-# echo $messageAUS
-# echo $( ( 
-#     X=-5; ANUM=( A B C D E ); for i in $(printf 0100101000|sed 's/ */\n/g'); do 
-#         [ $i -gt 0 ] && {{ [ $X -gt -1 ] && echo ${ANUM[$X]}; } || { echo $[ $X * -1 ]; }; }; let X++; 
-#     done; 
-# ) | sort -b ) | sed 's|[[:space:]]\+||g'
-
-#Ausführung Code & Variablenänderung 
-CONFIG_FILE="brematic.cfg"
-
-# wenn configfile noch nicht existiert
-#[ -f "$CONFIG_FILE" ] || touch "$CONFIG_FILE";
-
-# wenn eintrag für dip-kombi noch nicht in config
-( [ $( grep "$DESCSTR" "$CONFIG_FILE" | wc -l ) -eq 0 ] && echo "$DESCSTR:0" >> "$CONFIG_FILE"; ) >/dev/null 2>&1;
-
-# erhalte aktuellen status
-CURRENT_STATUS=$(grep "$DESCSTR" "$CONFIG_FILE"|cut -d: -f2); 
-
-# ziehe 1 von $2 ab, sodass 1=0 und 0!=0 bei Übersetzung (Usercompliance)
-[ "$2" != "" ] && CURRENT_STATUS=$(( $2 - 1)); 
-
-# wenn CURRENT_STATUS auf AN
-if [ $CURRENT_STATUS -eq 0 ] && [ "$2" != "0" ]; then 
-    sendMsg=$messageAN
-    CURRENT_STATUS=1;
-# wenn CURRENT_STATUS auf AUS
-else 
-    sendMsg=$messageAUS
-    CURRENT_STATUS=0;
+NAME=$(socket_name "$BITS")
+if (($# == 2)); then
+    STATE=$2
+else
+    STATE=$((1 - $(read_state "$NAME")))
 fi
 
-(
-    echo $sendMsg | /bin/nc -u $server_ip $server_port &
-    pid=$!
-    sleep 1
-    kill $pid 
-) >/dev/null 2>&1
+# Ein printf = ein Datagramm
+{ printf '%s\n' "$(build_message "$BITS" "$STATE")" > "/dev/udp/$HOST/$PORT"; } 2> /dev/null ||
+    die 1 "Senden an $HOST:$PORT fehlgeschlagen"
 
-sed -i "s|^\($DESCSTR\):.|\1:$CURRENT_STATUS|" "$CONFIG_FILE"
-echo "CURRENT_STATUS von $DESCSTR ($master$slave) auf $CURRENT_STATUS gesetzt."
+write_state "$NAME" "$STATE"
+written=$?
+sleep "$DELAY"
+((written == 0)) || die 1 "Statusdatei '$STATE_FILE' konnte nicht geschrieben werden"
 
-exit 0;
+echo "CURRENT_STATUS von $NAME ($BITS) auf $STATE gesetzt."
